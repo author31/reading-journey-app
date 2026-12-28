@@ -2,6 +2,10 @@
 
 A local web app for reading papers the way you actually read them: start from one paper, follow its citations into the cited papers, keep notes under your highlights, and see the whole trail on a map.
 
+![Following a citation: the panel shows the citing sentence, the bibliography entry and the paper it points to](docs/citation-panel.png)
+
+![The trace map: papers in the order reached, arrows labelled with the citation and its sentence, notes on each paper](docs/trace-map.png)
+
 ## What it does
 
 - **Reading sessions.** You start a session from a paper link (arXiv link or id, DOI, OpenReview, ACL Anthology, or any PDF address) or by uploading a PDF.
