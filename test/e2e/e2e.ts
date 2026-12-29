@@ -78,6 +78,20 @@ try {
     assert.ok(!existsSync(path.join(dataDir, 'pdfs', s.id)), 'nothing saved to disk before asking');
   });
 
+  await check('hovering a citation shows the cited paper, and moving away hides it', async () => {
+    await scrollToPage(page, 3);
+    await page.hover('.page[data-page-number="3"] a[href="#cite.layernorm2016"]');
+    await page.waitForSelector('[data-testid=cite-preview]', { timeout: 15000 });
+    await page.waitForSelector('[data-testid=cite-preview] .cpv-foot:not(:has-text("Looking it up"))', { timeout: 30000 });
+    const text = await page.innerText('[data-testid=cite-preview]');
+    assert.match(text, /\[1\]/);
+    assert.match(await page.innerText('[data-testid=cite-preview-title]'), /layer normalization/i);
+    assert.match(text, /Ba/);
+    assert.match(text, /arXiv:1607\.06450/);
+    await page.mouse.move(5, 5);
+    await page.waitForSelector('[data-testid=cite-preview]', { state: 'detached', timeout: 5000 });
+  });
+
   await check('clicking a citation shows its context, reference and the resolved paper', async () => {
     await scrollToPage(page, 3);
     await page.click('.page[data-page-number="3"] a[href="#cite.layernorm2016"]');

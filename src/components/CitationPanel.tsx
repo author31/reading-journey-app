@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Candidate, PageRect, Paper, Session, Viewer } from '../../shared/types';
-import { api } from '../api';
+import { api, resolveCached } from '../api';
 import { MarkedContext } from './HopBanner';
 
 export interface CitationDraft {
@@ -46,7 +46,7 @@ export function CitationPanel({ draft, session, viewer, paper, wrapRect, onClose
     setSearching(true);
     setError(null);
     try {
-      const res = await api.resolve({ referenceText: reference, marker: draft.marker, query: opts.query, source });
+      const res = opts.query ? await api.resolve({ referenceText: reference, marker: draft.marker, query: opts.query, source }) : await resolveCached({ referenceText: reference, marker: draft.marker, source });
       setCandidates(res.candidates);
       setUnavailable(res.unavailable);
     } catch (e: any) {

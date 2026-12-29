@@ -151,14 +151,22 @@ export function snapToNumberedMarker(text: string, start: number, end: number, n
  */
 export function authorYearMarker(text: string, start: number, end: number, reference: string) {
   if (start < 0) return null;
-  const ref = reference.replace(/^\s*(\[[^\]]{1,12}\]|\d{1,4}\.)\s*/, '');
-  const year = ref.match(/\b((?:1[89]|20)\d{2})[a-z]?\b/)?.[0];
+  const ref = reference.replace(/^\s*(\[[^\]]{1,12}\]|\d{1,3}\.)\s*/, '');
+  // A year, not the start of an arXiv id ("1803.07728") or a DOI.
+  const year = ref.match(/(?<![\d./:–-])(?:19|20)\d{2}[a-z]?(?![\d]|\.\d)/)?.[0];
   const apa = ref.match(/^([\p{Lu}][\p{L}'’-]+(?:\s[\p{Lu}][\p{L}'’-]+)?),\s+[\p{Lu}]\./u)?.[1];
   const first = ref.split(/,|\sand\s|\.\s/)[0].trim().split(/\s+/);
   const surname = (apa ?? first[first.length - 1] ?? '').replace(/[^\p{L}'’-]/gu, '');
   if (!year || surname.length < 2) return null;
   const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const re = new RegExp(`${esc(surname)}(?:\\s+(?:et\\s+al\\.?|and\\s+[\\p{L}'’-]+|&\\s+[\\p{L}'’-]+))?,?\\s*\\(?${esc(year)}\\)?`, 'gu');
+  // PDFs often extract "Hénaff" as "H´enaff": let accented letters match either way.
+  const name = [...surname]
+    .map((ch) => {
+      const base = ch.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+      return base && base !== ch ? `(?:${esc(ch)}|[´\`¨˜ˆ^~]\\s?${esc(base)}|${esc(base)}[\u0300-\u036f]?)` : esc(ch);
+    })
+    .join('');
+  const re = new RegExp(`${name}(?:\\s+(?:et\\s+al\\.?|and\\s+[\\p{L}'’-]+|&\\s+[\\p{L}'’-]+))?,?\\s*\\(?${esc(year)}\\)?`, 'gu');
   const from = Math.max(0, start - 120);
   const window = text.slice(from, Math.min(text.length, end + 80));
   let best: { start: number; end: number; text: string; d: number } | null = null;

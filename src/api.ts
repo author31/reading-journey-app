@@ -71,6 +71,23 @@ export const api = {
   deleteMapLink: (sid: string, lid: string) => call<Session>('DELETE', `/sessions/${sid}/map/links/${lid}`),
 };
 
+type ResolveBody = { referenceText: string; marker?: string; source?: { arxivId?: string; doi?: string; title?: string } };
+const resolved = new Map<string, Promise<ResolveResponse>>();
+
+/** The lookup for a bibliography entry, made once per entry and shared by the hover preview and the citation panel. */
+export function resolveCached(b: ResolveBody): Promise<ResolveResponse> {
+  const key = JSON.stringify([b.referenceText.replace(/\s+/g, ' ').trim(), b.source?.arxivId, b.source?.doi]);
+  let p = resolved.get(key);
+  if (!p) {
+    p = api.resolve(b);
+    resolved.set(key, p);
+    // Failed or partial lookups are tried again next time.
+    p.then((r) => r.unavailable.length && resolved.delete(key), () => resolved.delete(key));
+    if (resolved.size > 400) resolved.delete(resolved.keys().next().value!);
+  }
+  return p;
+}
+
 export type PdfLoad = { ok: true; data: ArrayBuffer } | { ok: false; problem: PdfError };
 
 /** Download the PDF bytes through the local server, reporting progress. */

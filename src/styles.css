@@ -130,6 +130,19 @@ h1, h2, h3 { margin: 0; }
 mark.marker { background: #dcd9ff; color: inherit; padding: 0 2px; border-radius: 3px; }
 
 .citation-panel { position: absolute; z-index: 35; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgba(0,0,0,.18); padding: 12px 14px; max-height: calc(100% - 80px); overflow: auto; }
+.cite-preview { position: absolute; z-index: 34; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 28px rgba(0,0,0,.16); padding: 10px 12px; font-size: 13px; line-height: 1.4; pointer-events: auto; }
+.cpv-head { display: flex; align-items: center; gap: 6px; margin-bottom: 4px; }
+.cpv-marker { font-size: 11px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 1px 6px; }
+.cpv-title { font-family: Georgia, serif; font-size: 14.5px; font-weight: 600; color: var(--ink); }
+.cpv-authors { color: #3b3b40; margin-top: 2px; }
+.cpv-venue { color: var(--muted); font-style: italic; }
+.cpv-ids { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
+.cpv-raw { margin: 7px 0 0; padding-top: 6px; border-top: 1px solid #f0efea; font-size: 11.5px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.cpv-foot { margin-top: 6px; font-size: 11px; color: var(--muted); }
+.cpv-muted { color: var(--muted); }
+.cpv-list { list-style: none; margin: 2px 0 0; padding: 0; display: flex; flex-direction: column; gap: 5px; }
+.cpv-list li { display: flex; gap: 6px; }
+.cpv-num { color: var(--accent); font-weight: 600; font-size: 12px; flex: none; }
 .cp-head { display: flex; align-items: center; justify-content: space-between; }
 .cp-section { border-top: 1px solid #f0efea; padding-top: 4px; margin-top: 8px; }
 .cp-section:first-of-type { border-top: none; }

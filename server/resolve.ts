@@ -4,6 +4,9 @@ import type { Candidate, PaperRef, ResolveRequest, ResolveResponse } from '../sh
 import { HttpError } from './http.ts';
 import { arxivFromDoi, findArxivId, findDoi } from './ids.ts';
 import * as md from './metadata.ts';
+import { guessTitle } from '../shared/reference.ts';
+
+export { guessTitle, stripMarker } from '../shared/reference.ts';
 
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'for', 'in', 'on', 'to', 'with', 'by', 'via', 'from', 'at', 'is', 'are']);
 
@@ -38,48 +41,6 @@ export function titleCoverage(title: string, reference: string) {
   const cover = hit / t.length;
   // Penalise very short titles that match by chance.
   return t.length <= 2 ? cover * 0.8 : cover;
-}
-
-export function stripMarker(ref: string) {
-  return ref.replace(/^\s*(\[[^\]]{1,12}\]|\(\d{1,4}\)|\d{1,4}[.)])\s*/, '').trim();
-}
-
-/** Best guess at the title inside a free-form reference string. */
-export function guessTitle(reference: string): string {
-  const ref = stripMarker(reference.replace(/\s+/g, ' ').replace(/(\w)- (\w)/g, '$1$2'));
-  const quoted = ref.match(/[“"‘']([^”"’']{12,300})[”"’']/);
-  if (quoted) return quoted[1].replace(/[,.]$/, '').trim();
-  // Protect initials ("A. Vaswani", "G. E. Hinton") and common abbreviations from the sentence split.
-  const protectedRef = ref
-    .replace(/\b([A-Z])\.(?=\s|-|,)/g, '$1§')
-    .replace(/\b(et al|vs|Proc|Conf|Int|Vol|no|pp|Jr|eds?|Inc)\./gi, '$1§');
-  const parts = protectedRef
-    .split(/\.\s+|\?\s+/)
-    .map((p) => p.replace(/§/g, '.').trim())
-    .filter(Boolean);
-  const looksLikeAuthors = (p: string) =>
-    /\bet al\b/i.test(p) ||
-    // Only capitalised name words joined by "and", "&" or commas: "Sepp Hochreiter and Jürgen Schmidhuber".
-    (/(,|\band\b|&)/.test(p) && p.split(/\s+/).length <= 40 && p.split(/[\s,]+/).filter(Boolean).every((w) => /^(and|&|von|van|der|de|la|du|di|da|le)$/.test(w) || /^\p{Lu}[\p{L}'’.-]*$/u.test(w))) ||
-    /(^|,\s*|and\s+)[A-Z]\.\s?[A-Z]?\.?\s?[A-Z][a-z]+/.test(p) ||
-    (p.split(',').length >= 3 && p.split(' ').length / p.split(',').length < 4.5) ||
-    /^[A-Z][a-z]+,\s[A-Z]\./.test(p) ||
-    (/\band\s+\p{Lu}\p{Ll}+\s+\p{Lu}/u.test(p) && p.split(' ').length < 12 && !/:/.test(p));
-  const looksLikeVenue = (p: string) =>
-    /^(in|proc|proceedings|advances|journal|arxiv|corr|ieee|acm|springer|transactions|preprint|available|url|http|vol|pp|technical report)\b/i.test(p) ||
-    /^\(?\d{4}[a-z]?\)?$/.test(p);
-  let started = false;
-  for (const p of parts) {
-    if (!started && looksLikeAuthors(p)) {
-      started = true;
-      continue;
-    }
-    started = true;
-    if (looksLikeVenue(p)) continue;
-    const words = p.split(/\s+/).length;
-    if (words >= 2 && p.length >= 8) return p.replace(/^\(\d{4}[a-z]?\)\s*/, '').replace(/[,.]$/, '');
-  }
-  return parts.sort((a, b) => b.length - a.length)[0] ?? ref;
 }
 
 function key(p: PaperRef) {

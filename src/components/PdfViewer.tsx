@@ -2,12 +2,14 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { Highlight, HighlightColor, Hop, PageRect, Paper, PdfError, Session, Viewer } from '../../shared/types';
 import { api, loadPdf } from '../api';
-import { findReferenceByMarker, isClearlyNotCitation, readDestination } from '../pdf/citations';
+import { bibliographyStart, type BibStart, findReferenceByMarker, findReferenceCached, hasCitationLinks, inBibliography, isClearlyNotCitation, readDestinationCached } from '../pdf/citations';
 import { pageAtPoint, pageBox, pageDivs, selectionRects, toPageRect, unionRect } from '../pdf/geometry';
 import { PDF_ASSETS, pdfjsLib } from '../pdf/pdfjs';
-import { authorYearMarker, getPageText, sentenceAround, snapToNumberedMarker, textInRect } from '../pdf/text';
+import { authorYearMarker, getPageText, type PageText, sentenceAround, snapToNumberedMarker, textInRect } from '../pdf/text';
+import { authorYearAt, destFromHref, linkedNumbers, numberGroupAt, numbersLabel } from '../pdf/markers';
 import { EventBus, PDFLinkService, PDFViewer } from '../pdf/viewerLib';
 import { CitationPanel, type CitationDraft } from './CitationPanel';
+import { CitationPreview, type CitationPreviewState } from './CitationPreview';
 import { HopBanner } from './HopBanner';
 import { UploadPrompt } from './UploadPrompt';
 
@@ -59,7 +61,15 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
   const [citation, setCitation] = useState<CitationDraft | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
+  const [preview, setPreview] = useState<CitationPreviewState | null>(null);
+  const previewRef = useRef<CitationPreviewState | null>(null);
+  previewRef.current = preview;
+  const hideTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Unlinked PDFs: find citations by reading the text under the pointer, outside the reference list. */
+  const textCitations = useRef<{ on: boolean; bib: BibStart | null }>({ on: false, bib: null });
   const lastLinkClick = useRef<{ t: number; rect: PageRect; clientX: number; clientY: number } | null>(null);
+  const menuOpen = useRef(false);
+  const citationOpen = useRef(false);
   const highlights = session.highlights.filter((h) => h.paperId === paper.id);
   const hlRef = useRef<Highlight[]>(highlights);
   hlRef.current = highlights;
@@ -126,6 +136,8 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
     setBackStack([]);
     setMenu(null);
     setCitation(null);
+    setPreview(null);
+    textCitations.current = { on: false, bib: null };
     (async () => {
       const res = await loadPdf(session.id, paper.id, (f) => !cancelled && setLoad({ status: 'loading', progress: f }), ctrl.signal);
       if (cancelled) return;
@@ -147,10 +159,10 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
         const click = lastLinkClick.current;
         lastLinkClick.current = null;
         if (click && Date.now() - click.t < 1500 && !isClearlyNotCitation(dest)) {
-          const entry = await readDestination(pdf!, dest).catch(() => null);
+          const pt = await getPageText(pdf!, click.rect.page);
+          const under = textInRect(pt, click.rect);
+          const entry = await readDestinationCached(pdf!, dest, under.text);
           if (entry?.isCitation) {
-            const pt = await getPageText(pdf!, click.rect.page);
-            const under = textInRect(pt, click.rect);
             const num = entry.text.match(/^\s*\[(\d{1,4})\]/)?.[1];
             const ay = num ? null : authorYearMarker(pt.text, under.start, under.end, entry.text);
             const at = num ? snapToNumberedMarker(pt.text, under.start, under.end, num) : (ay ?? under);
@@ -185,6 +197,13 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
       v.setDocument(pdf);
       linkService.setDocument(pdf, null);
       setLoad({ status: 'ready' });
+      hasCitationLinks(pdf)
+        .then(async (linked) => {
+          if (linked || cancelled) return;
+          const bib = await bibliographyStart(pdf!);
+          if (!cancelled) textCitations.current = { on: true, bib };
+        })
+        .catch(() => {});
 
       // Fill in a missing title from the PDF itself.
       if (!paper.title || paper.title === paper.fileName?.replace(/\.pdf$/i, '')) {
@@ -228,6 +247,7 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
     let t: ReturnType<typeof setTimeout> | undefined;
     const onScroll = () => {
       setMenu(null);
+      setPreview(null);
       if (c.scrollHeight) positions.set(viewer.id, c.scrollTop / c.scrollHeight);
       clearTimeout(t);
       t = setTimeout(() => {
@@ -253,6 +273,7 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
       if (!pageDiv) return;
       const rect = toPageRect(section.getBoundingClientRect(), pageBox(pageDiv), Number(pageDiv.dataset.pageNumber));
       lastLinkClick.current = { t: Date.now(), rect, clientX: ev.clientX, clientY: ev.clientY };
+      setPreview(null);
     };
     const onMouseUp = (ev: MouseEvent) => {
       setTimeout(() => {
@@ -285,8 +306,146 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
     };
   }, [onSelectHighlight, load.status]);
 
+  // ----- hover previews: the reference a citation points to -----
+  useEffect(() => {
+    const c = containerRef.current;
+    if (!c || load.status !== 'ready') return;
+    let restTimer: ReturnType<typeof setTimeout> | undefined;
+    let seq = 0;
+
+    const hideSoon = () => {
+      if (!previewRef.current || hideTimer.current) return;
+      hideTimer.current = setTimeout(() => {
+        hideTimer.current = undefined;
+        setPreview(null);
+      }, 220);
+    };
+    const keep = () => {
+      clearTimeout(hideTimer.current);
+      hideTimer.current = undefined;
+    };
+    const show = (p: CitationPreviewState) => {
+      keep();
+      if (previewRef.current?.key !== p.key) setPreview(p);
+    };
+
+    const onMove = (ev: MouseEvent) => {
+      clearTimeout(restTimer);
+      const cur = previewRef.current;
+      const a = cur?.anchor;
+      const onAnchor = a && ev.clientX >= a.left - 4 && ev.clientX <= a.right + 4 && ev.clientY >= a.top - 4 && ev.clientY <= a.bottom + 4;
+      if (onAnchor) keep();
+      else hideSoon();
+      if (ev.buttons || menuOpen.current || citationOpen.current) return;
+      const target = ev.target as Element;
+      const x = ev.clientX;
+      const y = ev.clientY;
+      restTimer = setTimeout(() => {
+        const mine = ++seq;
+        detect(target, x, y)
+          .then((p) => {
+            if (mine !== seq) return;
+            if (p) show(p);
+          })
+          .catch(() => {});
+      }, 160);
+    };
+    const onLeave = () => {
+      clearTimeout(restTimer);
+      seq++;
+      hideSoon();
+    };
+    const onDown = () => {
+      clearTimeout(restTimer);
+      seq++;
+      setPreview(null);
+    };
+
+    async function detect(target: Element, x: number, y: number): Promise<CitationPreviewState | null> {
+      const pdf = pdfRef.current;
+      if (!pdf) return null;
+      const section = target.closest?.<HTMLElement>('section.linkAnnotation[data-internal-link]');
+      if (section) return linkPreview(pdf, section);
+      if (textCitations.current.on && target.closest?.('.textLayer')) return textPreview(pdf, x, y);
+      return null;
+    }
+
+    async function linkPreview(pdf: PDFDocumentProxy, section: HTMLElement): Promise<CitationPreviewState | null> {
+      const href = section.querySelector('a')?.getAttribute('href');
+      const dest = destFromHref(href);
+      const pageDiv = section.closest<HTMLElement>('.page[data-page-number]');
+      if (!dest || !pageDiv || isClearlyNotCitation(dest)) return null;
+      const page = Number(pageDiv.dataset.pageNumber);
+      const r = section.getBoundingClientRect();
+      const anchor = { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      const key = `link:${page}:${href}:${section.style.left},${section.style.top}`;
+      if (previewRef.current?.key === key) return previewRef.current;
+      const pt = await getPageText(pdf, page);
+      const under = textInRect(pt, toPageRect(r, pageBox(pageDiv), page));
+      const entry = await readDestinationCached(pdf, dest, under.text);
+      if (!entry?.isCitation) return null;
+      const num = entry.text.match(/^\s*\[(\d{1,4})\]/)?.[1] ?? entry.text.match(/^\s*(\d{1,3})\.\s/)?.[1];
+      if (num) {
+        const nums = linkedNumbers(pt.text, under.start, under.end, Number(num));
+        if (nums.length > 1) {
+          const texts = await Promise.all(nums.map((k) => (k === Number(num) ? entry.text : findReferenceCached(pdf, `[${k}]`))));
+          return { key, anchor, linked: true, marker: numbersLabel(nums), entries: nums.map((k, i) => ({ label: String(k), text: texts[i] ?? '' })) };
+        }
+        return { key, anchor, linked: true, marker: `[${num}]`, entries: [{ label: num, text: entry.text }] };
+      }
+      const ay = authorYearMarker(pt.text, under.start, under.end, entry.text);
+      return { key, anchor, linked: true, marker: ay?.text ?? markerFor(under.text, entry.text, pt.text, under.start, under.end), entries: [{ text: entry.text }] };
+    }
+
+    async function textPreview(pdf: PDFDocumentProxy, x: number, y: number): Promise<CitationPreviewState | null> {
+      const hit = pageAtPoint(c!, x, y);
+      if (!hit) return null;
+      const pt = await getPageText(pdf, hit.page);
+      const fx = (x - hit.box.left) / hit.box.width;
+      const fy = (y - hit.box.top) / hit.box.height;
+      const bib = textCitations.current.bib;
+      if (inBibliography(bib, hit.page, fx * pt.width, pt.height * (1 - fy))) return null;
+      const at = offsetAtPoint(pt, x, y, fx, fy);
+      if (at < 0) return null;
+      const lineH = hit.box.height * 0.014;
+      const anchor = { left: x - 6, right: x + 6, top: y - lineH, bottom: y + lineH };
+      const group = numberGroupAt(pt.text, at);
+      if (group) {
+        const key = `text:${hit.page}:${group.start}:${group.hovered.join(',')}`;
+        if (previewRef.current?.key === key) return previewRef.current;
+        const texts = await Promise.all(group.hovered.slice(0, 12).map((k) => findReferenceCached(pdf, `[${k}]`)));
+        if (texts.every((t) => !t)) return null;
+        const marker = group.hovered.length === group.numbers.length ? group.text : numbersLabel(group.hovered);
+        return { key, anchor, linked: false, marker, entries: group.hovered.slice(0, 12).map((k, i) => ({ label: String(k), text: texts[i] ?? '' })) };
+      }
+      const ay = authorYearAt(pt.text, at);
+      if (!ay) return null;
+      const key = `text:${hit.page}:${ay.start}`;
+      if (previewRef.current?.key === key) return previewRef.current;
+      const text = await findReferenceCached(pdf, ay.marker);
+      return text ? { key, anchor, linked: false, marker: ay.marker, entries: [{ text }] } : null;
+    }
+
+    c.addEventListener('mousemove', onMove);
+    c.addEventListener('mouseleave', onLeave);
+    c.addEventListener('mousedown', onDown);
+    return () => {
+      clearTimeout(restTimer);
+      c.removeEventListener('mousemove', onMove);
+      c.removeEventListener('mouseleave', onLeave);
+      c.removeEventListener('mousedown', onDown);
+    };
+  }, [load.status]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setPreview(null);
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   function openCitation(d: CitationDraft) {
     setMenu(null);
+    setPreview(null);
     setCitation(d);
   }
 
@@ -359,6 +518,8 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
   };
 
   const fromPaper = hop ? session.papers[hop.fromPaperId] : undefined;
+  menuOpen.current = !!menu;
+  citationOpen.current = !!citation;
 
   return (
     <div className="viewer-wrap" ref={wrapRef}>
@@ -453,6 +614,24 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
           onSession={onSession}
         />
       )}
+      {preview && !citation && !menu && wrapRef.current && (
+        <CitationPreview
+          preview={preview}
+          wrapRect={wrapRef.current.getBoundingClientRect()}
+          session={session}
+          paper={paper}
+          onPointerEnter={() => {
+            clearTimeout(hideTimer.current);
+            hideTimer.current = undefined;
+          }}
+          onPointerLeave={() => {
+            hideTimer.current = setTimeout(() => {
+              hideTimer.current = undefined;
+              setPreview(null);
+            }, 220);
+          }}
+        />
+      )}
       {toast && <div className="toast">{toast}</div>}
     </div>
   );
@@ -463,7 +642,7 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
  * ("[13]"); author–year styles take the linked words, widened to whole words.
  */
 export function markerFor(under: string, reference: string, pageText: string, start: number, end: number) {
-  const num = reference.match(/^\s*\[(\d{1,4})\]/)?.[1] ?? reference.match(/^\s*(\d{1,4})\.\s/)?.[1];
+  const num = reference.match(/^\s*\[(\d{1,4})\]/)?.[1] ?? reference.match(/^\s*(\d{1,3})\.\s/)?.[1];
   if (num) return `[${num}]`;
   if (start < 0) return under || undefined;
   let a = start;
@@ -480,4 +659,41 @@ export function hostOf(url?: string) {
   } catch {
     return 'the web';
   }
+}
+
+/**
+ * Character offset in the page text under the pointer. The browser's caret position inside the
+ * text layer is exact; matching it to the page's text runs gives the offset. Falls back to
+ * estimating from glyph widths.
+ */
+function offsetAtPoint(pt: PageText, x: number, y: number, fx: number, fy: number) {
+  const doc = document as Document & { caretPositionFromPoint?: (x: number, y: number) => { offsetNode: Node; offset: number } | null };
+  const pos = doc.caretPositionFromPoint?.(x, y) ?? (() => {
+    const r = document.caretRangeFromPoint?.(x, y);
+    return r ? { offsetNode: r.startContainer, offset: r.startOffset } : null;
+  })();
+  const node = pos?.offsetNode;
+  if (node?.nodeType === Node.TEXT_NODE && node.parentElement?.closest('.textLayer')) {
+    const str = node.textContent ?? '';
+    const px = fx * pt.width;
+    const py = pt.height * (1 - fy);
+    let best: { start: number; d: number } | null = null;
+    for (const it of pt.items) {
+      if (it.str !== str) continue;
+      const d = Math.abs(it.y + it.h * 0.35 - py) + Math.max(0, it.x - px, px - (it.x + it.w));
+      if (!best || d < best.d) best = { start: it.start, d };
+    }
+    if (best && best.d < 20) {
+      // The caret sits between characters: take the character the pointer is over.
+      let off = Math.min(pos!.offset, str.length - 1);
+      if (off > 0) {
+        const r = document.createRange();
+        r.setStart(node, off);
+        r.setEnd(node, off + 1);
+        if (x < r.getBoundingClientRect().left) off--;
+      }
+      return best.start + off;
+    }
+  }
+  return textInRect(pt, { x: fx - 0.001, y: fy - 0.004, w: 0.002, h: 0.008 }).start;
 }
