@@ -154,7 +154,7 @@ export function SessionView({ id, onHome }: { id: string; onHome: () => void }) 
 
       <main className="session-main">
         {mapOpen ? (
-          <TraceMap session={session} activePaperId={paper?.id} onOpenPaper={(pid) => openPaper(pid)} onOpenHop={openHop} />
+          <TraceMap session={session} activePaperId={paper?.id} onSession={onSession} onOpenPaper={(pid) => openPaper(pid)} onOpenHop={openHop} />
         ) : paper ? (
           <>
             <PdfViewer

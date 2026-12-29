@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Candidate, Highlight, HighlightColor, Hop, Paper, PageRect, PaperRef, PdfError, Session, Viewer } from '../shared/types.ts';
+import type { Candidate, Highlight, HighlightColor, Hop, MapEndpoint, MapLink, MapNote, Paper, PageRect, PaperRef, PdfError, Session, Viewer } from '../shared/types.ts';
 import { fetchRemotePdf, PdfFetchError } from './fetchPdf.ts';
 import { resolveReference } from './resolve.ts';
 import { describeSource } from './sources.ts';
@@ -42,6 +42,28 @@ function cleanRects(v: unknown): PageRect[] {
     .map((r: any) => ({ page: Math.max(1, Math.floor(Number(r.page) || 1)), x: +r.x || 0, y: +r.y || 0, w: +r.w || 0, h: +r.h || 0 }))
     .filter((r) => r.w > 0 && r.h > 0);
 }
+
+/** A finite map coordinate, clamped so a bad request cannot store absurd numbers. */
+function coord(v: unknown): number | undefined {
+  const n = Number(v);
+  return typeof v !== 'boolean' && v !== null && v !== '' && Number.isFinite(n) ? Math.max(-100000, Math.min(100000, Math.round(n))) : undefined;
+}
+
+const MAP_NOTE_MAX = 5000;
+const MAP_LABEL_MAX = 200;
+
+function endpointExists(s: Session, e: MapEndpoint) {
+  return e.kind === 'paper' ? !!s.papers[e.id] : (s.mapNotes ?? []).some((n) => n.id === e.id);
+}
+
+function cleanEndpoint(v: any): MapEndpoint | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const kind = v.kind === 'paper' || v.kind === 'note' ? v.kind : undefined;
+  const id = str(v.id, 64);
+  return kind && id ? { kind, id } : undefined;
+}
+
+const sameEndpoint = (a: MapEndpoint, b: MapEndpoint) => a.kind === b.kind && a.id === b.id;
 
 type Handler = (req: Request, res: Response) => Promise<unknown>;
 const wrap = (fn: Handler) => (req: Request, res: Response, next: NextFunction) => fn(req, res).catch(next);
@@ -393,6 +415,112 @@ export function createApp(store: Store, opts: { staticDir?: string } = {}) {
       if (!s.hops.some((h) => h.id === req.params.hopId)) throw notFound('Hop');
       s.hops = s.hops.filter((h) => h.id !== req.params.hopId);
       for (const v of s.viewers) if (v.hopId === req.params.hopId) delete v.hopId;
+    }),
+  ));
+
+  // ----- trace map: free notes and drawn connections -----
+  const findMapNote = (s: Session, id: unknown): MapNote => {
+    const n = (s.mapNotes ?? []).find((x) => x.id === id);
+    if (!n) throw notFound('Map note');
+    return n;
+  };
+  const findMapLink = (s: Session, id: unknown): MapLink => {
+    const l = (s.mapLinks ?? []).find((x) => x.id === id);
+    if (!l) throw notFound('Connection');
+    return l;
+  };
+  const setAnchor = (s: Session, n: MapNote, v: unknown) => {
+    if (v === null || v === '') delete n.anchorPaperId;
+    else if (typeof v === 'string') {
+      if (!s.papers[v]) throw notFound('Paper');
+      n.anchorPaperId = v;
+    }
+  };
+
+  api.post('/sessions/:sid/map/notes', wrap((req, res) =>
+    mutate(req, res, (s) => {
+      const b = req.body ?? {};
+      const note: MapNote = {
+        id: newId(),
+        text: str(b.text, MAP_NOTE_MAX),
+        color: COLORS.includes(b.color) ? b.color : 'yellow',
+        dx: coord(b.dx) ?? 0,
+        dy: coord(b.dy) ?? 0,
+        createdAt: now(),
+      };
+      setAnchor(s, note, b.anchorPaperId);
+      (s.mapNotes ??= []).push(note);
+    }),
+  ));
+
+  api.patch('/sessions/:sid/map/notes/:nid', wrap((req, res) =>
+    mutate(req, res, (s) => {
+      const b = req.body ?? {};
+      const n = findMapNote(s, req.params.nid);
+      if (typeof b.text === 'string') n.text = str(b.text, MAP_NOTE_MAX);
+      if (b.color !== undefined) {
+        if (!COLORS.includes(b.color)) throw new Error('Unknown colour.');
+        n.color = b.color;
+      }
+      if ('anchorPaperId' in b) setAnchor(s, n, b.anchorPaperId);
+      const dx = coord(b.dx);
+      const dy = coord(b.dy);
+      if (dx !== undefined) n.dx = dx;
+      if (dy !== undefined) n.dy = dy;
+      n.updatedAt = now();
+    }),
+  ));
+
+  api.delete('/sessions/:sid/map/notes/:nid', wrap((req, res) =>
+    mutate(req, res, (s) => {
+      const n = findMapNote(s, req.params.nid);
+      s.mapNotes = (s.mapNotes ?? []).filter((x) => x !== n);
+      // A connection cannot point at nothing, so the note's connections go with it.
+      s.mapLinks = (s.mapLinks ?? []).filter((l) => !(l.from.kind === 'note' && l.from.id === n.id) && !(l.to.kind === 'note' && l.to.id === n.id));
+    }),
+  ));
+
+  api.post('/sessions/:sid/map/links', wrap((req, res) =>
+    mutate(req, res, (s) => {
+      const b = req.body ?? {};
+      const from = cleanEndpoint(b.from);
+      const to = cleanEndpoint(b.to);
+      if (!from || !to) throw new Error('A connection needs two items on the map.');
+      if (sameEndpoint(from, to)) throw new Error('Connect two different items.');
+      if (!endpointExists(s, from) || !endpointExists(s, to)) throw notFound('Map item');
+      if ((s.mapLinks ?? []).some((l) => sameEndpoint(l.from, from) && sameEndpoint(l.to, to))) {
+        throw Object.assign(new Error('These two items are already connected.'), { status: 409 });
+      }
+      const link: MapLink = { id: newId(), from, to, createdAt: now() };
+      const label = str(b.label, MAP_LABEL_MAX).trim();
+      if (label) link.label = label;
+      (s.mapLinks ??= []).push(link);
+    }),
+  ));
+
+  api.patch('/sessions/:sid/map/links/:lid', wrap((req, res) =>
+    mutate(req, res, (s) => {
+      const b = req.body ?? {};
+      const l = findMapLink(s, req.params.lid);
+      if (typeof b.label === 'string') {
+        const label = str(b.label, MAP_LABEL_MAX).trim();
+        if (label) l.label = label;
+        else delete l.label;
+      }
+      if (b.reverse === true) {
+        if ((s.mapLinks ?? []).some((x) => x !== l && sameEndpoint(x.from, l.to) && sameEndpoint(x.to, l.from))) {
+          throw Object.assign(new Error('A connection in the other direction already exists.'), { status: 409 });
+        }
+        [l.from, l.to] = [l.to, l.from];
+      }
+      l.updatedAt = now();
+    }),
+  ));
+
+  api.delete('/sessions/:sid/map/links/:lid', wrap((req, res) =>
+    mutate(req, res, (s) => {
+      const l = findMapLink(s, req.params.lid);
+      s.mapLinks = (s.mapLinks ?? []).filter((x) => x !== l);
     }),
   ));
 

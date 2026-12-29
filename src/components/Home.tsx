@@ -101,7 +101,7 @@ export function Home({ onOpen }: { onOpen: (id: string) => void }) {
               <strong>{s.title}</strong>
               {s.rootTitle && s.rootTitle !== s.title && <span className="muted"> · starts at {s.rootTitle}</span>}
               <span className="muted small">
-                {s.paperCount} paper{s.paperCount === 1 ? '' : 's'} · {s.hopCount} hop{s.hopCount === 1 ? '' : 's'} · {s.noteCount} note{s.noteCount === 1 ? '' : 's'} · updated {new Date(s.updatedAt).toLocaleString()}
+                {s.paperCount} paper{s.paperCount === 1 ? '' : 's'} · {s.hopCount} hop{s.hopCount === 1 ? '' : 's'} · {s.noteCount} note{s.noteCount === 1 ? '' : 's'}{s.mapNoteCount ? ` · ${s.mapNoteCount} map note${s.mapNoteCount === 1 ? '' : 's'}` : ''} · updated {new Date(s.updatedAt).toLocaleString()}
               </span>
             </button>
             <button

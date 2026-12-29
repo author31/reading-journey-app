@@ -184,6 +184,67 @@ try {
     await page.waitForSelector('.page[data-page-number="1"] canvas', { timeout: 90000 });
   });
 
+  await check('on the trace map, a note can be written, moved and connected, and both are saved', async () => {
+    await page.click('[data-testid=map-toggle]');
+    await page.waitForSelector('[data-testid=map-node]');
+    const ln = page.locator('[data-testid=map-node]', { hasText: 'Layer Normalization' });
+    const lnBox = (await ln.boundingBox())!;
+    // Double-click empty space under a paper to add a note there, then write it.
+    await page.mouse.dblclick(lnBox.x + lnBox.width / 2, lnBox.y + lnBox.height + 110);
+    await page.waitForSelector('[data-testid=map-sticky-editor]');
+    await page.waitForTimeout(150);
+    await page.keyboard.type('Pre-LN or post-LN?');
+    await page.keyboard.press('Control+Enter');
+    await page.waitForFunction(() => document.querySelector('[data-testid=map-sticky]')?.textContent?.includes('Pre-LN or post-LN?'));
+    await page.click('[data-testid=map-panel] .close');
+    // Drag from the note's edge dot onto the ResNet card to connect them, then label it.
+    const sticky = page.locator('[data-testid=map-sticky]');
+    await sticky.hover();
+    const dot = (await sticky.locator('.react-flow__handle-top').boundingBox())!;
+    const res = (await page.locator('[data-testid=map-node]', { hasText: 'Deep Residual Learning' }).boundingBox())!;
+    await page.mouse.move(dot.x + dot.width / 2, dot.y + dot.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(dot.x + 30, dot.y - 40, { steps: 6 });
+    await page.mouse.move(res.x + res.width * 0.3, res.y + res.height / 2, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForSelector('[data-testid=link-label-input]');
+    await page.fill('[data-testid=link-label-input]', 'used together');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=link-label]:has-text("used together")');
+    // Move the note; it stays beside the paper it was dropped next to.
+    const before = (await sticky.boundingBox())!;
+    await page.mouse.move(before.x + 30, before.y + 12);
+    await page.mouse.down();
+    await page.mouse.move(before.x + 110, before.y + 52, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(500);
+    let s = await sessionJson();
+    assert.equal(s.mapNotes?.length, 1);
+    const note = s.mapNotes![0];
+    assert.equal(note.text, 'Pre-LN or post-LN?');
+    assert.ok(note.anchorPaperId && s.papers[note.anchorPaperId], 'the note is placed relative to a paper');
+    assert.equal(s.mapLinks?.length, 1);
+    assert.deepEqual(s.mapLinks![0].from, { kind: 'note', id: note.id });
+    assert.equal(s.mapLinks![0].to.kind, 'paper');
+    assert.equal(s.papers[s.mapLinks![0].to.id].arxivId, '1512.03385');
+    assert.equal(s.mapLinks![0].label, 'used together');
+    await page.screenshot({ path: path.join(dataDir, 'trace-map-notes.png') });
+    // After a reload both are still on the map; deleting the note removes its connection too.
+    await page.reload();
+    await page.waitForSelector('[data-testid=map-sticky]');
+    assert.equal(await page.locator('.react-flow__edge-link').count(), 1);
+    await page.locator('[data-testid=map-sticky]').click();
+    await page.click('[data-testid=delete-map-note]');
+    await page.waitForFunction(() => !document.querySelector('[data-testid=map-sticky]') && !document.querySelector('.react-flow__edge-link'));
+    s = await sessionJson();
+    assert.equal(s.mapNotes?.length, 0);
+    assert.equal(s.mapLinks?.length, 0);
+    assert.equal(s.hops.length, 2, 'citation hops are untouched');
+    await page.click('[data-testid=map-toggle]');
+    await page.click('[data-testid=viewer-tab] .tab-main >> nth=0');
+    await page.waitForSelector('.page[data-page-number="1"] canvas', { timeout: 90000 });
+  });
+
   await check('Save PDF keeps a copy on disk only when asked, and it can be removed', async () => {
     await page.click('button:has-text("Save PDF")');
     await page.waitForSelector('button:has-text("Saved · remove copy")', { timeout: 60000 });

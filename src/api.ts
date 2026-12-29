@@ -1,4 +1,4 @@
-import type { Candidate, HighlightColor, PageRect, PdfError, ResolveResponse, Session, SessionSummary } from '../shared/types';
+import type { Candidate, HighlightColor, MapEndpoint, PageRect, PdfError, ResolveResponse, Session, SessionSummary } from '../shared/types';
 
 async function call<T>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(`/api${url}`, {
@@ -61,6 +61,14 @@ export const api = {
     },
   ) => call<Session>('POST', `/sessions/${sid}/hops`, b),
   deleteHop: (sid: string, hopId: string) => call<Session>('DELETE', `/sessions/${sid}/hops/${hopId}`),
+
+  addMapNote: (sid: string, b: { text?: string; color?: HighlightColor; anchorPaperId?: string; dx: number; dy: number }) => call<Session>('POST', `/sessions/${sid}/map/notes`, b),
+  patchMapNote: (sid: string, nid: string, b: { text?: string; color?: HighlightColor; anchorPaperId?: string | null; dx?: number; dy?: number }) =>
+    call<Session>('PATCH', `/sessions/${sid}/map/notes/${nid}`, b),
+  deleteMapNote: (sid: string, nid: string) => call<Session>('DELETE', `/sessions/${sid}/map/notes/${nid}`),
+  addMapLink: (sid: string, b: { from: MapEndpoint; to: MapEndpoint; label?: string }) => call<Session>('POST', `/sessions/${sid}/map/links`, b),
+  patchMapLink: (sid: string, lid: string, b: { label?: string; reverse?: boolean }) => call<Session>('PATCH', `/sessions/${sid}/map/links/${lid}`, b),
+  deleteMapLink: (sid: string, lid: string) => call<Session>('DELETE', `/sessions/${sid}/map/links/${lid}`),
 };
 
 export type PdfLoad = { ok: true; data: ArrayBuffer } | { ok: false; problem: PdfError };

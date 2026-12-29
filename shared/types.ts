@@ -96,6 +96,43 @@ export interface Session {
   hops: Hop[];
   viewers: Viewer[];
   activeViewerId?: string;
+  /** Free-standing notes written on the trace map. Missing in sessions made before map notes existed. */
+  mapNotes?: MapNote[];
+  /** Connections drawn by hand on the trace map. */
+  mapLinks?: MapLink[];
+}
+
+/**
+ * A note placed on the trace map. Its position is an offset from the paper card it sits
+ * next to, so it stays beside that paper when the automatic layout moves the cards.
+ */
+export interface MapNote {
+  id: string;
+  text: string;
+  color: HighlightColor;
+  /** Paper the offset is measured from; without one, dx/dy are plain map coordinates. */
+  anchorPaperId?: string;
+  dx: number;
+  dy: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export type MapItemKind = 'paper' | 'note';
+
+export interface MapEndpoint {
+  kind: MapItemKind;
+  id: string;
+}
+
+/** A connection the user drew between two items on the trace map (papers or map notes). */
+export interface MapLink {
+  id: string;
+  from: MapEndpoint;
+  to: MapEndpoint;
+  label?: string;
+  createdAt: string;
+  updatedAt?: string;
 }
 
 export interface SessionSummary {
@@ -106,6 +143,8 @@ export interface SessionSummary {
   paperCount: number;
   hopCount: number;
   noteCount: number;
+  /** Notes written on the trace map (counted separately from highlight notes). */
+  mapNoteCount?: number;
   rootTitle: string;
 }
 

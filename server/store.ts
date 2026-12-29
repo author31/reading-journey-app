@@ -53,6 +53,7 @@ export class Store {
           paperCount: Object.keys(s.papers).length,
           hopCount: s.hops.length,
           noteCount: s.highlights.reduce((k, h) => k + h.notes.length, 0),
+          mapNoteCount: s.mapNotes?.length ?? 0,
           rootTitle: s.papers[s.rootPaperId]?.title ?? '',
         });
       } catch {

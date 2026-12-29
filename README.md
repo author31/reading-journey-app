@@ -6,6 +6,8 @@ A local web app for reading papers the way you actually read them: start from on
 
 ![The trace map: papers in the order reached, arrows labelled with the citation and its sentence, notes on each paper](docs/trace-map.png)
 
+![Your own notes on the trace map, with labelled connections drawn to papers and between papers](docs/trace-map-notes.png)
+
 ## What it does
 
 - **Reading sessions.** You start a session from a paper link (arXiv link or id, DOI, OpenReview, ACL Anthology, or any PDF address) or by uploading a PDF.
@@ -15,6 +17,7 @@ A local web app for reading papers the way you actually read them: start from on
   - If the lookup finds nothing, you can search by title, paste the cited paper's link, or record the hop and upload the PDF yourself.
   - For PDFs without citation links, select the marker or the reference text and choose **Follow citation**.
 - **Trace map.** The **Trace map** toggle in the session header shows every paper in the session as a node (numbered in the order you reached them) and every hop as an arrow labelled with its marker and citation sentence. Nodes show your highlights and notes. Click a node for all of its notes, or an arrow for the full citation context, the reference, and buttons to jump to the citing passage or the cited paper.
+- **Your own notes and connections on the map.** Add a free-standing note with **+ Note** (it goes beside the selected paper) or by double-clicking empty space, and write in it straight away. Drag a note to move it; it stays beside the nearest paper when the layout changes. Draw a connection by dragging from a dot on a card's edge to another card, papers and notes alike, or use **Connect to…** in the side panel. Click a connection to give it a label (such as "contradicts" or "same dataset"), reverse it or delete it. Notes take a colour, and the **Delete** key removes a selected note or connection; deleting a note deletes its connections. Everything is saved with the session.
 - **In-paper navigation.** Internal links that aren't citations (sections, figures, equations) jump as usual, and **Back** returns to where you were.
 
 ## Run it
@@ -38,17 +41,17 @@ npm run dev    # app on http://localhost:5173, API on port 5175
 ## Tests
 
 ```bash
-npm test                 # unit tests: identifiers, reference parsing, citation lookup (mocked network), API
+npm test                 # unit tests: identifiers, reference parsing, citation lookup (mocked network), API, map notes and connections
 npm run build && npm run test:e2e   # end-to-end in headless Chrome on real arXiv papers
 ```
 
-The end-to-end test opens *Attention Is All You Need* from arXiv, follows its `[1]` citation into *Layer Normalization*, highlights and annotates text, checks the trace map, returns to the citing passage, follows `[11]` by pasting the ResNet link, saves and removes a PDF copy, and checks the upload fallback. It uses an installed Google Chrome; set `CHROME_PATH` to use another Chromium.
+The end-to-end test opens *Attention Is All You Need* from arXiv, follows its `[1]` citation into *Layer Normalization*, highlights and annotates text, checks the trace map, returns to the citing passage, follows `[11]` by pasting the ResNet link, writes a note on the map and connects it to ResNet, saves and removes a PDF copy, and checks the upload fallback. It uses an installed Google Chrome; set `CHROME_PATH` to use another Chromium.
 
 ## How it works
 
 - `server/` is a small Express server. It fetches PDFs from their source for rendering (with checks for sign-in pages, non-PDF responses and private network addresses), stores sessions as JSON files, saves or receives PDFs only when asked, and resolves citations through the public metadata services. Lookups send only reference text, titles and identifiers, with a generic User-Agent; responses are cached in `data/cache` for two weeks.
 - `src/` is a React app using PDF.js for rendering. `src/pdf/citations.ts` reads the bibliography entry a citation link points to (handling one- and two-column bibliographies, raised anchors and entries that continue in the next column). `src/pdf/text.ts` finds the citation marker and the sentence around it.
-- `shared/types.ts` describes sessions, papers, highlights, notes, hops and viewers.
+- `shared/types.ts` describes sessions, papers, highlights, notes, hops, viewers, and the map notes and connections you add on the trace map.
 
 ## Known limits
 
