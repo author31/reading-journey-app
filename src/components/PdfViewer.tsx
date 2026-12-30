@@ -3,7 +3,7 @@ import type { PDFDocumentProxy } from 'pdfjs-dist';
 import type { Highlight, HighlightColor, Hop, PageRect, Paper, PdfError, Session, Viewer } from '../../shared/types';
 import { api, loadPdf } from '../api';
 import { bibliographyStart, type BibStart, findReferenceByMarker, findReferenceCached, hasCitationLinks, inBibliography, isClearlyNotCitation, readDestinationCached } from '../pdf/citations';
-import { pageAtPoint, pageBox, pageDivs, selectionRects, toPageRect, unionRect } from '../pdf/geometry';
+import { includeFirstChar, pageAtPoint, pageBox, pageDivs, selectionRects, toPageRect, unionRect } from '../pdf/geometry';
 import { PDF_ASSETS, pdfjsLib } from '../pdf/pdfjs';
 import { authorYearMarker, getPageText, type PageText, sentenceAround, snapToNumberedMarker, textInRect } from '../pdf/text';
 import { authorYearAt, destFromHref, linkedNumbers, numberGroupAt, numbersLabel } from '../pdf/markers';
@@ -17,6 +17,8 @@ export const COLORS: HighlightColor[] = ['yellow', 'green', 'blue', 'pink', 'pur
 
 /** Scroll positions kept in memory so switching tabs returns to the same spot. */
 const positions = new Map<string, number>();
+/** Zoom chosen in each viewer, kept for the same reason. Viewers without an entry fit the page width. */
+const zooms = new Map<string, number>();
 
 export interface FocusRequest {
   key: number;
@@ -184,7 +186,9 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
       };
 
       eventBus.on('pagesinit', () => {
-        v.currentScaleValue = 'page-width';
+        const zoomed = zooms.get(viewer.id);
+        if (zoomed) v.currentScale = zoomed;
+        else v.currentScaleValue = 'page-width';
         setPages(pdf!.numPages);
         const frac = positions.get(viewer.id) ?? viewer.lastScroll;
         requestAnimationFrame(() => {
@@ -275,12 +279,19 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
       lastLinkClick.current = { t: Date.now(), rect, clientX: ev.clientX, clientY: ev.clientY };
       setPreview(null);
     };
+    let pressed: { x: number; y: number } | null = null;
+    const onMouseDown = (ev: MouseEvent) => {
+      pressed = { x: ev.clientX, y: ev.clientY };
+    };
     const onMouseUp = (ev: MouseEvent) => {
+      const points = [...(pressed ? [pressed] : []), { x: ev.clientX, y: ev.clientY }];
+      pressed = null;
       setTimeout(() => {
         const sel = window.getSelection();
         const wrap = wrapRef.current;
         if (!wrap) return;
         if (sel && !sel.isCollapsed && sel.rangeCount && c.contains(sel.anchorNode)) {
+          includeFirstChar(sel, points);
           const text = sel.toString().replace(/\s+/g, ' ').trim();
           const rects = selectionRects(c, sel.getRangeAt(0));
           if (!text || !rects.length) return;
@@ -299,9 +310,11 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
       }, 0);
     };
     c.addEventListener('click', onClickCapture, true);
+    c.addEventListener('mousedown', onMouseDown);
     c.addEventListener('mouseup', onMouseUp);
     return () => {
       c.removeEventListener('click', onClickCapture, true);
+      c.removeEventListener('mousedown', onMouseDown);
       c.removeEventListener('mouseup', onMouseUp);
     };
   }, [onSelectHighlight, load.status]);
@@ -506,8 +519,13 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
   const v = pdfViewerRef.current;
   const zoom = (f: number | 'page-width') => {
     if (!v) return;
-    if (f === 'page-width') v.currentScaleValue = 'page-width';
-    else v.currentScale = Math.min(4, Math.max(0.3, v.currentScale * f));
+    if (f === 'page-width') {
+      v.currentScaleValue = 'page-width';
+      zooms.delete(viewer.id);
+    } else {
+      v.currentScale = Math.min(4, Math.max(0.3, v.currentScale * f));
+      zooms.set(viewer.id, v.currentScale);
+    }
     setTimeout(drawAll, 0);
   };
   const goBack = () => {

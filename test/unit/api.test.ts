@@ -127,6 +127,31 @@ test('a hop adds the cited paper once and opens a new viewer each time', async (
   assert.equal(pdf.body.reason, 'no_url');
 });
 
+test('a paper can be added by hand without a hop, and only once', async () => {
+  const { body: s } = await call('POST', '/sessions', { source: 'https://paywall.example/paper.pdf' });
+  const add = (body: unknown, sid = s.id) => call<{ session: Session; paperId: string; existing: boolean; error?: string }>('POST', `/sessions/${sid}/papers`, body);
+  const a = await add({ source: '1706.03762' });
+  assert.equal(a.status, 201);
+  assert.equal(a.body.session.papers[a.body.paperId].title, 'Attention Is All You Need');
+  assert.equal(a.body.session.papers[a.body.paperId].storage, 'remote');
+  assert.equal(a.body.session.hops.length, 0);
+  assert.equal(a.body.session.viewers.length, 1, 'no viewer is opened');
+
+  const again = await add({ source: 'https://arxiv.org/abs/1706.03762' });
+  assert.equal(again.status, 200);
+  assert.equal(again.body.existing, true);
+  assert.equal(again.body.paperId, a.body.paperId);
+  assert.equal((await add({ source: 'https://paywall.example/paper.pdf' })).body.paperId, s.rootPaperId, 'same PDF address');
+
+  const up = await add({ upload: true, fileName: 'My draft.pdf' });
+  assert.equal(up.body.session.papers[up.body.paperId].title, 'My draft');
+  assert.equal(up.body.session.papers[up.body.paperId].storage, 'none');
+  assert.equal(Object.keys(up.body.session.papers).length, 3);
+
+  assert.equal((await add({ source: ' ' })).status, 400);
+  assert.equal((await add({ source: '1706.03762' }, 'missing')).status, 404);
+});
+
 test('blocks proxying to private network addresses', async () => {
   delete process.env.RJA_ALLOW_PRIVATE_URLS;
   try {

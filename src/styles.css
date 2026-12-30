@@ -248,3 +248,11 @@ mark.marker { background: #dcd9ff; color: inherit; padding: 0 2px; border-radius
 .swatches { margin-bottom: 4px; }
 .btn.danger-outline { color: var(--danger); border-color: #efc4bf; }
 .map-panel .row { margin: 8px 0; }
+
+/* trace map: add a paper by hand */
+.map-add-paper { position: absolute; top: 12px; left: 56px; z-index: 6; width: 340px; background: #fff; border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.12); padding: 12px 14px; }
+.map-add-paper label { display: block; font-weight: 600; font-size: 13px; }
+.map-add-paper input:not([type=file]) { display: block; width: 100%; margin-top: 6px; font-weight: 400; }
+.map-add-paper .row { margin-top: 10px; }
+.map-add-paper .error { margin: 8px 0 0; }
+.map-add-paper .close { position: absolute; top: 6px; right: 6px; }

@@ -19,6 +19,8 @@ export const api = {
   patchSession: (id: string, b: { title?: string; activeViewerId?: string }) => call<Session>('PATCH', `/sessions/${id}`, b),
   deleteSession: (id: string) => call<void>('DELETE', `/sessions/${id}`),
 
+  /** Add a paper to the session without following a citation. */
+  addPaper: (sid: string, b: { source?: string; upload?: boolean; fileName?: string }) => call<{ session: Session; paperId: string; existing: boolean }>('POST', `/sessions/${sid}/papers`, b),
   patchPaper: (sid: string, pid: string, b: { title?: string; source?: string }) => call<Session>('PATCH', `/sessions/${sid}/papers/${pid}`, b),
   savePaper: (sid: string, pid: string) => call<Session>('POST', `/sessions/${sid}/papers/${pid}/save`),
   unsavePaper: (sid: string, pid: string) => call<Session>('DELETE', `/sessions/${sid}/papers/${pid}/save`),

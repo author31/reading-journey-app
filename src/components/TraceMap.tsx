@@ -21,6 +21,7 @@ import {
   type Node,
   type NodeChangeset,
   type NodeProps,
+  type Viewport,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { HighlightColor, Hop, MapEndpoint, MapLink, MapNote, Paper, Session } from '../../shared/types';
@@ -39,6 +40,9 @@ type PaperNodeData = {
 };
 
 const NODE_W = 300;
+
+/** Pan and zoom of each session's map, kept in memory so leaving the map and coming back does not reset them. */
+const viewports = new Map<string, { papers: number; viewport: Viewport }>();
 
 function PaperNode({ data, selected }: NodeProps<Node<PaperNodeData>>) {
   const p = data.paper;
@@ -283,8 +287,17 @@ function TraceMapInner({ session, activePaperId, onSession, onOpenPaper, onOpenH
   const [editingId, setEditingId] = useState<string | null>(null);
   const [dragPos, setDragPos] = useState<Record<string, { x: number; y: number }>>({});
   const [error, setError] = useState<string | null>(null);
+  const [adding, setAdding] = useState(false);
+  const [revealId, setRevealId] = useState<string | null>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const flow = useReactFlow();
+
+  const paperCount = Object.keys(session.papers).length;
+  // Papers added since the last visit could be off screen, so the map is fitted again then.
+  const [savedViewport] = useState(() => {
+    const v = viewports.get(session.id);
+    return v?.papers === paperCount ? v.viewport : undefined;
+  });
 
   const mapNotes = session.mapNotes ?? [];
   const mapLinks = session.mapLinks ?? [];
@@ -437,6 +450,14 @@ function TraceMapInner({ session, activePaperId, onSession, onOpenPaper, onOpenH
     if (sel?.kind === 'link' && sel.id === id) setSel(null);
     run(() => api.deleteMapLink(session.id, id));
   };
+
+  // Bring a paper that was just added by hand into view, once its card is laid out.
+  useEffect(() => {
+    if (!revealId || !layout.boxes.has(revealId)) return;
+    const box = layout.boxes.get(revealId)!;
+    flow.setCenter(box.x + box.w / 2, box.y + box.h / 2, { zoom: flow.getZoom(), duration: 300 });
+    setRevealId(null);
+  }, [revealId, layout, flow]);
 
   // Leave edit mode if the note being edited disappears.
   useEffect(() => {
@@ -757,6 +778,9 @@ function TraceMapInner({ session, activePaperId, onSession, onOpenPaper, onOpenH
         <button className="btn small" onClick={addNoteFromToolbar} data-testid="add-map-note">
           + Note
         </button>
+        <button className="btn small" aria-expanded={adding} onClick={() => setAdding((a) => !a)} data-testid="add-map-paper">
+          + Paper
+        </button>
         <label className="switch-label">
           <input type="checkbox" checked={showNotes} onChange={(e) => setShowNotes(e.target.checked)} /> Highlight notes
         </label>
@@ -777,7 +801,9 @@ function TraceMapInner({ session, activePaperId, onSession, onOpenPaper, onOpenH
           edges={edges}
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
-          fitView
+          fitView={!savedViewport}
+          defaultViewport={savedViewport}
+          onMoveEnd={(_, viewport) => viewports.set(session.id, { papers: paperCount, viewport })}
           fitViewOptions={{ padding: 0.2, maxZoom: 1.1 }}
           minZoom={0.15}
           connectionMode={ConnectionMode.Loose}
@@ -800,9 +826,93 @@ function TraceMapInner({ session, activePaperId, onSession, onOpenPaper, onOpenH
           <Controls showInteractive={false} position="top-left" />
           <MiniMap pannable zoomable nodeStrokeWidth={3} position="bottom-left" nodeColor={(n) => (n.type === 'note' ? '#f3d55b' : '#e2e2e2')} />
         </ReactFlow>
+        {adding && (
+          <AddPaperForm
+            sessionId={session.id}
+            onClose={() => setAdding(false)}
+            onAdded={(s, paperId) => {
+              onSession(s);
+              setAdding(false);
+              setSel({ kind: 'paper', id: paperId });
+              setRevealId(paperId);
+            }}
+          />
+        )}
         {panel}
       </div>
     </div>
+  );
+}
+
+/** Add a paper to the map from a link or a PDF file, without following a citation. */
+function AddPaperForm({ sessionId, onAdded, onClose }: { sessionId: string; onAdded: (s: Session, paperId: string) => void; onClose: () => void }) {
+  const [source, setSource] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
+  const add = async (fn: () => Promise<{ session: Session; paperId: string }>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const r = await fn();
+      onAdded(r.session, r.paperId);
+    } catch (e: any) {
+      setError(e.message || 'Could not add that paper.');
+      setBusy(false);
+    }
+  };
+  const upload = (file: File) =>
+    add(async () => {
+      // Check first, so a wrong file does not leave an empty paper on the map.
+      if (!(await file.slice(0, 1024).text()).includes('%PDF-')) throw new Error('That file is not a PDF.');
+      const r = await api.addPaper(sessionId, { upload: true, fileName: file.name });
+      return { session: await api.uploadPaper(sessionId, r.paperId, file), paperId: r.paperId };
+    });
+
+  return (
+    <form
+      className="map-add-paper"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (source.trim()) add(() => api.addPaper(sessionId, { source: source.trim() }));
+      }}
+      onKeyDown={(e) => e.key === 'Escape' && onClose()}
+      data-testid="add-paper-form"
+    >
+      <button type="button" className="icon-btn close" onClick={onClose} aria-label="Close">
+        ×
+      </button>
+      <label>
+        Add a paper
+        <input value={source} onChange={(e) => setSource(e.target.value)} placeholder="arXiv link or id, DOI, or a PDF address" disabled={busy} autoFocus name="paper-source" />
+      </label>
+      <div className="row">
+        <button className="btn small primary" disabled={busy || !source.trim()}>
+          {busy ? 'Adding…' : 'Add'}
+        </button>
+        <button type="button" className="btn small ghost" disabled={busy} onClick={() => fileInput.current?.click()}>
+          Upload a PDF
+        </button>
+      </div>
+      <input
+        ref={fileInput}
+        type="file"
+        accept="application/pdf,.pdf"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) upload(f);
+        }}
+        data-testid="add-paper-file"
+      />
+      {error && (
+        <p className="error small" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }
 

@@ -259,6 +259,78 @@ try {
     await page.waitForSelector('.page[data-page-number="1"] canvas', { timeout: 90000 });
   });
 
+  await check('zoom is kept when switching tabs, and Fit goes back to the page width', async () => {
+    const width = () => page.$eval('.page[data-page-number="1"]', (el) => el.clientWidth);
+    const tab = async (n: number) => {
+      await page.click(`[data-testid=viewer-tab] .tab-main >> nth=${n}`);
+      await page.waitForSelector('.page[data-page-number="1"]', { timeout: 90000 });
+      await page.waitForTimeout(500);
+    };
+    const fit = await width();
+    await page.click('button[aria-label="Zoom out"]');
+    await page.click('button[aria-label="Zoom out"]');
+    const zoomed = await width();
+    assert.ok(zoomed < fit * 0.85, `${zoomed} is smaller than ${fit}`);
+    await tab(1);
+    assert.ok(Math.abs((await width()) - zoomed) > 20, 'the other tab keeps its own zoom');
+    await tab(0);
+    assert.ok(Math.abs((await width()) - zoomed) <= 1, 'zoom survived the switch');
+    await page.click('button:has-text("Fit")');
+    assert.ok(Math.abs((await width()) - fit) <= 1);
+  });
+
+  await check('a highlight started on the right half of a letter includes that letter', async () => {
+    await scrollToPage(page, 2);
+    const at = await page.evaluate(() => {
+      const span = [...document.querySelectorAll<HTMLElement>('.page[data-page-number="2"] .textLayer span')].find((s) => s.textContent?.startsWith('Recurrent neural'))!;
+      const r = document.createRange();
+      r.setStart(span.firstChild!, 0);
+      r.setEnd(span.firstChild!, 1);
+      const b = r.getBoundingClientRect();
+      return { left: b.left, x: b.left + b.width * 0.8, y: b.top + b.height / 2 };
+    });
+    await page.mouse.move(at.x, at.y);
+    await page.mouse.down();
+    await page.mouse.move(at.x + 200, at.y, { steps: 8 });
+    await page.mouse.up();
+    await page.click('[data-testid=selection-menu] .swatch >> nth=0');
+    await page.waitForSelector('.page[data-page-number="2"] .rja-hl');
+    const h = (await sessionJson()).highlights.at(-1)!;
+    assert.match(h.text, /^Recurrent/);
+    const left = await page.$eval('.page[data-page-number="2"] .rja-hl', (el) => el.getBoundingClientRect().left);
+    assert.ok(Math.abs(left - at.left) < 1.5, 'the first letter is covered');
+  });
+
+  await check('a paper can be added on the trace map by hand, and the map keeps its zoom', async () => {
+    await page.click('[data-testid=map-toggle]');
+    await page.waitForSelector('[data-testid=map-node]');
+    await page.click('[data-testid=add-map-paper]');
+    await page.fill('[data-testid=add-paper-form] input[name=paper-source]', '1409.0473');
+    await page.keyboard.press('Enter');
+    await page.waitForSelector('[data-testid=add-paper-form]', { state: 'detached', timeout: 60000 });
+    await page.waitForFunction(() => document.querySelectorAll('[data-testid=map-node]').length === 4);
+    await page.waitForSelector('[data-testid=map-panel]');
+    await page.waitForTimeout(500);
+    const s = await sessionJson();
+    assert.ok(Object.values(s.papers).some((p) => p.arxivId === '1409.0473'));
+    assert.equal(s.hops.length, 2, 'no hop is recorded');
+    await page.screenshot({ path: path.join(dataDir, 'trace-map-added.png') });
+    await page.click('[data-testid=map-panel] .close');
+    await page.click('.react-flow__controls-zoomout');
+    await page.waitForTimeout(500);
+    const transform = () => page.$eval('.react-flow__viewport', (el) => (el as HTMLElement).style.transform);
+    const before = await transform();
+    await page.click('[data-testid=viewer-tab] .tab-main >> nth=0');
+    await page.waitForSelector('.page[data-page-number="1"]', { timeout: 90000 });
+    await page.click('[data-testid=map-toggle]');
+    await page.waitForSelector('[data-testid=map-node]');
+    await page.waitForTimeout(500);
+    assert.equal(await transform(), before);
+    await page.click('[data-testid=viewer-tab] .tab-main >> nth=0');
+    await page.waitForSelector('.page[data-page-number="1"]', { timeout: 90000 });
+    await page.waitForSelector('button:has-text("Save PDF"):enabled', { timeout: 90000 });
+  });
+
   await check('Save PDF keeps a copy on disk only when asked, and it can be removed', async () => {
     await page.click('button:has-text("Save PDF")');
     await page.waitForSelector('button:has-text("Saved · remove copy")', { timeout: 60000 });

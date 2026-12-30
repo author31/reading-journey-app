@@ -22,6 +22,40 @@ export function toPageRect(r: DOMRect | { left: number; top: number; width: numb
   return { page, x: (r.left - box.left) / box.width, y: (r.top - box.top) / box.height, w: r.width / box.width, h: r.height / box.height };
 }
 
+const WORD = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether a selection starting at `offset` left out the character before it by accident.
+ * Browsers start a selection at the nearest gap between characters, so pressing on the right half
+ * of a letter skips that letter. It belongs to the selection when the pointer was on it, or when
+ * leaving it out would cut the first letter off a word (the invisible text layer uses another font,
+ * so its letters do not line up exactly with the printed ones).
+ */
+export function missedFirstChar(text: string, offset: number, pointerOnPrevious: boolean) {
+  const prev = text[offset - 1];
+  if (!prev?.trim()) return false;
+  if (pointerOnPrevious) return true;
+  return WORD.test(prev) && WORD.test(text[offset] ?? '') && !WORD.test(text[offset - 2] ?? '');
+}
+
+/** Widen the selection to the first character when the browser skipped it. `points` are where the drag began and ended. */
+export function includeFirstChar(sel: Selection, points: { x: number; y: number }[]) {
+  const range = sel.getRangeAt(0);
+  const node = range.startContainer;
+  const at = range.startOffset;
+  if (node.nodeType !== Node.TEXT_NODE || at < 1 || !node.parentElement?.closest('.textLayer')) return;
+  const prev = document.createRange();
+  prev.setStart(node, at - 1);
+  prev.setEnd(node, at);
+  const r = prev.getBoundingClientRect();
+  const over = points.some((p) => p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom);
+  if (!missedFirstChar(node.textContent ?? '', at, over)) return;
+  const wider = range.cloneRange();
+  wider.setStart(node, at - 1);
+  sel.removeAllRanges();
+  sel.addRange(wider);
+}
+
 /** Client rectangles of the current selection, per page, merged into lines. */
 export function selectionRects(container: HTMLElement, range: Range): PageRect[] {
   const out: PageRect[] = [];

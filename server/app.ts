@@ -148,6 +148,36 @@ export function createApp(store: Store, opts: { staticDir?: string } = {}) {
   }));
 
   // ----- papers -----
+  /** Add a paper by hand, with no citation hop. A paper already in the session is returned instead of added twice. */
+  api.post('/sessions/:sid/papers', wrap(async (req, res) => {
+    const source = str(req.body?.source, 2000).trim();
+    const upload = !!req.body?.upload;
+    if (!source && !upload) return res.status(400).json({ error: 'Give a paper link or upload a PDF.' });
+    if (!(await load(req, res))) return;
+    // Looked up before the session is locked, so a slow service does not hold up other changes.
+    const ref = upload ? undefined : await describeSource(source);
+    if (!upload && !ref) return res.status(400).json({ error: 'That link does not look like a paper link or a PDF address.' });
+    let paperId = '';
+    let existing = false;
+    const s = await store.update(String(req.params.sid), (sess) => {
+      const known = ref && Object.values(sess.papers).find((p) => sameWork(p, ref) || (!!p.pdfUrl && p.pdfUrl === ref.pdfUrl));
+      if (known) {
+        paperId = known.id;
+        existing = true;
+        return;
+      }
+      const paper = paperFromRef(ref, ref?.pdfUrl ? 'remote' : 'none');
+      if (upload) {
+        paper.fileName = str(req.body?.fileName, 300) || undefined;
+        paper.title = (paper.fileName ?? '').replace(/\.pdf$/i, '');
+      }
+      sess.papers[paper.id] = paper;
+      paperId = paper.id;
+    });
+    if (!s) return res.status(404).json({ error: 'Session not found' });
+    res.status(existing ? 200 : 201).json({ session: s, paperId, existing });
+  }));
+
   api.patch('/sessions/:sid/papers/:pid', wrap((req, res) =>
     mutate(req, res, async (s) => {
       const p = s.papers[String(req.params.pid)];
