@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Highlight, Hop, Paper, Session } from '../../shared/types';
 import { api } from '../api';
+import { HopBanner } from './HopBanner';
 import { COLORS } from './PdfViewer';
 import { plural } from '../util';
 
 interface Props {
   session: Session;
   paper: Paper;
+  /** The citation this viewer was opened from. */
+  hop?: Hop;
   selectedHighlightId?: string;
   focusNoteFor?: string;
   onSelect: (h: Highlight) => void;
@@ -14,12 +17,13 @@ interface Props {
   onOpenHop: (hop: Hop, side: 'from' | 'to') => void;
 }
 
-export function Sidebar({ session, paper, selectedHighlightId, focusNoteFor, onSelect, onSession, onOpenHop }: Props) {
+export function Sidebar({ session, paper, hop, selectedHighlightId, focusNoteFor, onSelect, onSession, onOpenHop }: Props) {
   const hls = session.highlights
     .filter((h) => h.paperId === paper.id)
     .sort((a, b) => a.page - b.page || (a.rects[0]?.y ?? 0) - (b.rects[0]?.y ?? 0));
   const out = session.hops.filter((h) => h.fromPaperId === paper.id);
   const inc = session.hops.filter((h) => h.toPaperId === paper.id);
+  const fromPaper = hop && session.papers[hop.fromPaperId];
   const noteCount = hls.reduce((n, h) => n + h.notes.length, 0);
 
   return (
@@ -37,6 +41,8 @@ export function Sidebar({ session, paper, selectedHighlightId, focusNoteFor, onS
           {paper.doi && <span className="tag" title={paper.doi}>DOI</span>}
         </div>
       </section>
+
+      {hop && fromPaper && <HopBanner key={hop.id} hop={hop} fromPaper={fromPaper} onBack={() => onOpenHop(hop, 'from')} />}
 
       {(inc.length > 0 || out.length > 0) && (
         <section className="hops-card">

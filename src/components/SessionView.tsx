@@ -162,14 +162,12 @@ export function SessionView({ id, onHome }: { id: string; onHome: () => void }) 
               session={session}
               viewer={viewer}
               paper={paper}
-              hop={hop}
               onSession={onSession}
               selectedHighlightId={selectedHl}
               onSelectHighlight={onSelectHighlight}
               focusRequest={focus[viewer.id]}
-              onGoToHopSource={(h) => openHop(h, 'from')}
             />
-            <Sidebar session={session} paper={paper} selectedHighlightId={selectedHl} focusNoteFor={focusNoteFor} onSelect={selectFromSidebar} onSession={onSession} onOpenHop={openHop} />
+            <Sidebar session={session} paper={paper} hop={hop} selectedHighlightId={selectedHl} focusNoteFor={focusNoteFor} onSelect={selectFromSidebar} onSession={onSession} onOpenHop={openHop} />
           </>
         ) : (
           <div className="page-center">This viewer’s paper is missing.</div>

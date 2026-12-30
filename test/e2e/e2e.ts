@@ -107,6 +107,8 @@ try {
     await page.waitForSelector('[data-testid=hop-banner]');
     await page.waitForSelector('.page[data-page-number="1"] canvas', { timeout: 90000 });
     await page.waitForSelector('.session-header h1');
+    assert.equal(await page.locator('[data-testid=sidebar] [data-testid=hop-banner]').count(), 1, 'the context is in the sidebar');
+    await page.screenshot({ path: path.join(dataDir, 'hop-sidebar.png') });
     const banner = await page.innerText('[data-testid=hop-banner]');
     assert.match(banner, /Cited in Attention Is All You Need, page 3 as \[1\]/);
     assert.match(banner, /layer normalization \[1\]/i);

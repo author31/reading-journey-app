@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
-import type { Highlight, HighlightColor, Hop, PageRect, Paper, PdfError, Session, Viewer } from '../../shared/types';
+import type { Highlight, HighlightColor, PageRect, Paper, PdfError, Session, Viewer } from '../../shared/types';
 import { api, loadPdf } from '../api';
 import { bibliographyStart, type BibStart, findReferenceByMarker, findReferenceCached, hasCitationLinks, inBibliography, isClearlyNotCitation, readDestinationCached } from '../pdf/citations';
 import { includeFirstChar, pageAtPoint, pageBox, pageDivs, selectionRects, toPageRect, unionRect } from '../pdf/geometry';
@@ -10,7 +10,6 @@ import { authorYearAt, destFromHref, linkedNumbers, numberGroupAt, numbersLabel 
 import { EventBus, PDFLinkService, PDFViewer } from '../pdf/viewerLib';
 import { CitationPanel, type CitationDraft } from './CitationPanel';
 import { CitationPreview, type CitationPreviewState } from './CitationPreview';
-import { HopBanner } from './HopBanner';
 import { UploadPrompt } from './UploadPrompt';
 
 export const COLORS: HighlightColor[] = ['yellow', 'green', 'blue', 'pink', 'purple'];
@@ -30,12 +29,10 @@ interface Props {
   session: Session;
   viewer: Viewer;
   paper: Paper;
-  hop?: Hop;
   onSession: (s: Session) => void;
   selectedHighlightId?: string;
   onSelectHighlight: (id: string | undefined, opts?: { focusNote?: boolean }) => void;
   focusRequest?: FocusRequest;
-  onGoToHopSource: (hop: Hop) => void;
 }
 
 type LoadState = { status: 'loading'; progress: number | null } | { status: 'problem'; problem: PdfError } | { status: 'ready' } | { status: 'error'; message: string };
@@ -47,7 +44,7 @@ interface SelectionMenu {
   text: string;
 }
 
-export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHighlightId, onSelectHighlight, focusRequest, onGoToHopSource }: Props) {
+export function PdfViewer({ session, viewer, paper, onSession, selectedHighlightId, onSelectHighlight, focusRequest }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const viewerDivRef = useRef<HTMLDivElement>(null);
@@ -535,7 +532,6 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
     setBackStack((st) => st.slice(0, -1));
   };
 
-  const fromPaper = hop ? session.papers[hop.fromPaperId] : undefined;
   menuOpen.current = !!menu;
   citationOpen.current = !!citation;
 
@@ -570,8 +566,6 @@ export function PdfViewer({ session, viewer, paper, hop, onSession, selectedHigh
         {paper.storage === 'uploaded' && <span className="badge">Uploaded PDF</span>}
         {paper.storage === 'remote' && <span className="badge soft">Live from {hostOf(paper.pdfUrl)}</span>}
       </div>
-
-      {hop && fromPaper && <HopBanner hop={hop} fromPaper={fromPaper} onBack={() => onGoToHopSource(hop)} />}
 
       <div className="viewer-stage">
         <div ref={containerRef} className="pdf-container" data-testid="pdf-container">
