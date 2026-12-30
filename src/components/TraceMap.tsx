@@ -25,6 +25,7 @@ import {
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import type { HighlightColor, Hop, MapEndpoint, MapLink, MapNote, Paper, Session } from '../../shared/types';
+import { paperOrder, sessionToMermaid } from '../../shared/mermaid';
 import { api } from '../api';
 import { MarkedContext } from './HopBanner';
 import { plural } from '../util';
@@ -317,13 +318,7 @@ function TraceMapInner({ session, activePaperId, onSession, onOpenPaper, onOpenH
 
   const layout = useMemo(() => {
     // Order papers by when they joined the journey.
-    const order = new Map<string, number>();
-    order.set(session.rootPaperId, 1);
-    for (const h of [...session.hops].sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
-      if (!order.has(h.fromPaperId)) order.set(h.fromPaperId, order.size + 1);
-      if (!order.has(h.toPaperId)) order.set(h.toPaperId, order.size + 1);
-    }
-    for (const id of Object.keys(session.papers)) if (!order.has(id)) order.set(id, order.size + 1);
+    const order = paperOrder(session);
 
     const data = new Map<string, PaperNodeData>();
     for (const p of Object.values(session.papers)) {
@@ -781,6 +776,9 @@ function TraceMapInner({ session, activePaperId, onSession, onOpenPaper, onOpenH
         <button className="btn small" aria-expanded={adding} onClick={() => setAdding((a) => !a)} data-testid="add-map-paper">
           + Paper
         </button>
+        <button className="btn small" onClick={() => downloadMermaid(session)} title="Download the papers, notes and connections as a Mermaid diagram" data-testid="export-mermaid">
+          Export Mermaid
+        </button>
         <label className="switch-label">
           <input type="checkbox" checked={showNotes} onChange={(e) => setShowNotes(e.target.checked)} /> Highlight notes
         </label>
@@ -842,6 +840,15 @@ function TraceMapInner({ session, activePaperId, onSession, onOpenPaper, onOpenH
       </div>
     </div>
   );
+}
+
+function downloadMermaid(session: Session) {
+  const url = URL.createObjectURL(new Blob([sessionToMermaid(session)], { type: 'text/plain;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${session.title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 80) || 'reading-journey'}.mmd`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 /** Add a paper to the map from a link or a PDF file, without following a citation. */

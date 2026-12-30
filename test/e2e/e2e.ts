@@ -245,6 +245,12 @@ try {
     assert.equal(s.papers[s.mapLinks![0].to.id].arxivId, '1512.03385');
     assert.equal(s.mapLinks![0].label, 'used together');
     await page.screenshot({ path: path.join(dataDir, 'trace-map-notes.png') });
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('[data-testid=export-mermaid]')]);
+    assert.equal(download.suggestedFilename(), 'Attention-Is-All-You-Need.mmd');
+    const mmdFile = path.join(dataDir, 'export.mmd');
+    await download.saveAs(mmdFile);
+    const mmd = await readFile(mmdFile, 'utf8');
+    for (const re of [/p1\["\(1\) Attention Is All You Need/, /p1 -->\|"\[1\], p\. 3/, /✎ LayerNorm normalises over features/, /n1\("Pre-LN or post-LN\?"\)/, /n1 ==>\|"used together"\| p3/]) assert.match(mmd, re);
     // After a reload both are still on the map; deleting the note removes its connection too.
     await page.reload();
     await page.waitForSelector('[data-testid=map-sticky]');
